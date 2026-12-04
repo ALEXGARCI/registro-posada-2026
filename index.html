@@ -28,7 +28,6 @@ li{padding:.85rem 1rem;display:grid;grid-template-columns:minmax(0,1fr) 12rem 11
 #notice{color:#8a3319;font-weight:650}#feedback{min-height:1.5em;margin:.4rem 0}
 @media(max-width:680px){main{padding:1.25rem .8rem}li{grid-template-columns:1fr 1fr}li>div:first-child{grid-column:1/-1}li button{justify-self:end}.controls{grid-template-columns:1fr}.stat{padding:.55rem}.bar{flex-wrap:wrap}}
 #syncbar{position:fixed;bottom:0;left:0;right:0;padding:.65rem 1rem max(.65rem,env(safe-area-inset-bottom));background:#fff;border-top:1px solid #d5e2db;z-index:2;display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;align-items:center}
-#connect{margin:1rem 0}
 button:disabled{cursor:default;opacity:.55}
 @media(max-width:680px){main{padding-bottom:8rem}}
 </style>
@@ -43,10 +42,6 @@ button:disabled{cursor:default;opacity:.55}
 <label>Buscar empleado<input id="search" type="search" placeholder="Nombre, sucursal o papel" autocomplete="off"></label>
 <label>Grupo<select id="group"><option value="">Todos los grupos</option><option>Verde</option><option>Amarillo</option><option>Rojo</option></select></label>
 </div>
-<form id="connect" class="controls" hidden>
-<label>Clave del equipo<input id="staff-key" type="password" autocomplete="off" required></label>
-<button class="action" type="submit">Conectar teléfono</button>
-</form>
 <p id="notice" hidden></p>
 <div class="bar"><span id="result" aria-live="polite"></span><button id="export" class="action secondary">Descargar asistencia</button></div>
 <div id="feedback" role="status"></div>
@@ -72,14 +67,12 @@ for (const person of people) {
 let status = 'todos';
 let arrivals = {};
 let queue = [];
-let password = '';
 let round = null;
 let syncing = false;
 let connected = false;
-let lastState = 'Conecta el teléfono para registrar llegadas.';
+let lastState = 'Conectando…';
 try {
   const saved = JSON.parse(localStorage.getItem(localKey) || '{}');
-  password = saved.password || '';
   queue = saved.queue || [];
   round = saved.round ?? null;
   arrivals = saved.arrivals || {};
@@ -91,16 +84,15 @@ function storageNotice() {
   byId('notice').textContent = 'El navegador no pudo guardar cambios pendientes. Mantén la página abierta hasta que indique «Sincronizado».';
 }
 function persist() {
-  try { localStorage.setItem(localKey,JSON.stringify({password,queue,round,arrivals})); }
+  try { localStorage.setItem(localKey,JSON.stringify({queue,round,arrivals})); }
   catch { storageNotice(); }
 }
 function renderSync() {
-  byId('connect').hidden = Boolean(password);
   byId('reset').disabled = !connected || syncing || queue.length > 0;
   byId('sync-status').textContent = syncing ? 'Sincronizando…' : lastState;
 }
 async function request(change) {
-  const headers = {Authorization:'Bearer ' + password};
+  const headers = {};
   const options = {headers,cache:'no-store',signal:AbortSignal.timeout(10000)};
   if (change) {
     headers['Content-Type'] = 'application/json';
@@ -108,11 +100,6 @@ async function request(change) {
     options.body = JSON.stringify(change);
   }
   const response = await fetch(endpoint,options);
-  if (response.status === 401) {
-    password = '';
-    persist();
-    throw new Error('Clave inválida. Introdúcela de nuevo.');
-  }
   if (!response.ok && response.status !== 409) throw new Error('Sin conexión con el registro.');
   const data = await response.json();
   if (!Number.isInteger(data.round) || !data.arrivals) throw new Error('Respuesta del registro inválida.');
@@ -127,7 +114,7 @@ function accept(state) {
   persist();
 }
 async function synchronize() {
-  if (!password || syncing) return;
+  if (syncing) return;
   syncing = true;
   renderSync();
   try {
@@ -145,7 +132,7 @@ async function synchronize() {
     lastState = 'Sincronizado';
   } catch (error) {
     connected = false;
-    lastState = password ? (queue.length ? 'Pendiente de sincronizar · reintento automático' : 'Sin conexión · reintento automático') : error.message;
+    lastState = queue.length ? 'Pendiente de sincronizar · reintento automático' : 'Sin conexión · reintento automático';
   } finally {
     syncing = false;
     renderSync();
@@ -153,19 +140,13 @@ async function synchronize() {
   }
 }
 function enqueue(change) {
-  if (!password || round === null) return;
+  if (round === null) return;
   queue.push({...change,round});
   persist();
   render();
   renderSync();
   void synchronize();
 }
-byId('connect').addEventListener('submit',event => {
-  event.preventDefault();
-  password = byId('staff-key').value.trim();
-  byId('staff-key').value = '';
-  void synchronize();
-});
 byId('reset').addEventListener('click',() => {
   if (confirm('¿Borrar todas las llegadas en todos los teléfonos? La lista de empleados se conserva.')) enqueue({reset:true});
 });
@@ -201,7 +182,7 @@ function render() {
     button.type = 'button';
     button.setAttribute('aria-label',button.textContent + ': ' + person.name);
     const pending = queue.some(change => change.id === key(person) || change.reset);
-    button.disabled = !password || round === null || pending;
+    button.disabled = round === null || pending;
     if (pending) button.textContent = 'Pendiente';
     button.addEventListener('click',() => {
       enqueue({id:key(person),present:!arrived});
