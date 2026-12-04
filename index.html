@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Registro de entrada · Posada 2026</title>
 <style>
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:#f0f5f3;color:#182e28;font:16px/1.5 system-ui,sans-serif}
 main{max-width:68rem;margin:auto;padding:2.5rem 1.25rem}
 header{margin-bottom:1.5rem}header p{margin:0;color:#48615a;font-weight:650}
@@ -39,7 +39,10 @@ li{padding:.85rem 1rem;display:grid;grid-template-columns:minmax(0,1fr) 12rem 11
 <label>Buscar empleado<input id="search" type="search" placeholder="Nombre, sucursal o papel" autocomplete="off"></label>
 <label>Grupo<select id="group"><option value="">Todos los grupos</option><option>Verde</option><option>Amarillo</option><option>Rojo</option></select></label>
 </div>
-<p><label>Cargar lista de empleados<input id="roster" type="file" accept=".json,application/json"></label></p><p id="notice" hidden></p>
+<form id="unlock" class="controls" hidden style="margin-top:1rem">
+<label>Clave de acceso<input id="password" type="password" required autocomplete="off"></label>
+<button type="submit" class="action">Abrir lista</button>
+</form><p id="notice" hidden></p>
 <div class="bar"><span id="result" aria-live="polite"></span><button id="export" class="action secondary">Descargar asistencia</button></div>
 <div id="feedback" role="status"></div>
 <ul id="list"></ul>
@@ -103,7 +106,7 @@ function render() {
       (status === 'todos' || (status === 'presentes' ? arrived : !arrived)) &&
       words.every(word => person.search.includes(word));
   });
-  byId('result').textContent = visible.length ? visible.length + (visible.length === 1 ? ' empleado' : ' empleados') : people.length ? 'Sin coincidencias' : 'Carga la lista privada para comenzar';
+  byId('result').textContent = visible.length ? visible.length + (visible.length === 1 ? ' empleado' : ' empleados') : people.length ? 'Sin coincidencias' : 'Introduce la clave para ver la lista de empleados';
   const rows = document.createDocumentFragment();
   for (const person of visible) {
     const arrived = Boolean(arrivals[key(person)]);
@@ -140,11 +143,20 @@ for (const button of document.querySelectorAll('[data-status]')) {
     render();
   });
 }
-byId('roster').addEventListener('change',async event => {
-  const file = event.target.files[0];
-  if (!file) return;
+const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+byId('unlock').hidden = people.length > 0;
+byId('unlock').addEventListener('submit',async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
   try {
-    setRoster(JSON.parse(await file.text()));
+    const response = await fetch('./lista.cifrada');
+    if (!response.ok) throw new Error('Lista no disponible');
+    const [salt,iv,ciphertext] = (await response.text()).trim().split('.').map(decode);
+    const material = await crypto.subtle.importKey('raw',new TextEncoder().encode(byId('password').value.trim()),'PBKDF2',false,['deriveKey']);
+    const decryptionKey = await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt']);
+    const plaintext = await crypto.subtle.decrypt({name:'AES-GCM',iv},decryptionKey,ciphertext);
+    setRoster(JSON.parse(new TextDecoder().decode(plaintext)));
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
       arrivals = Object.fromEntries(people.filter(person => typeof saved?.[key(person)] === 'string').map(person => [key(person),saved[key(person)]]));
@@ -153,13 +165,16 @@ byId('roster').addEventListener('change',async event => {
     } catch {
       storageNotice();
     }
+    byId('password').value = '';
+    byId('unlock').hidden = true;
     render();
-    byId('feedback').textContent = 'Lista cargada.';
+    byId('feedback').textContent = 'Lista abierta.';
     byId('search').focus();
-  } catch {
-    byId('feedback').textContent = 'Selecciona el archivo Lista privada Posada 2026.json.';
+  } catch (error) {
+    byId('feedback').textContent = error.name === 'OperationError' ? 'La clave no coincide.' : 'No se pudo abrir la lista. Intenta de nuevo.';
+  } finally {
+    button.disabled = false;
   }
-  event.target.value = '';
 });
 byId('search').addEventListener('input', () => {byId('feedback').textContent = '';render();});
 byId('group').addEventListener('change',render);
