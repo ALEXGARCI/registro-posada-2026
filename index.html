@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Registro de entrada · Posada 2026</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f0f5f3;color:#182e28;font:16px/1.5 system-ui,sans-serif}
+main{max-width:68rem;margin:auto;padding:2.5rem 1.25rem}
+header{margin-bottom:1.5rem}header p{margin:0;color:#48615a;font-weight:650}
+h1{font-size:clamp(2rem,5vw,3.25rem);line-height:1.1;margin:.25rem 0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.65rem;margin:1.25rem 0}
+.stat,.controls,li{background:white;border:1px solid #d5e2db;border-radius:.85rem}
+.stat{padding:.65rem 1rem;text-align:left;color:inherit;font:inherit}.stat strong{display:block;font-size:1.6rem;line-height:1.15}
+.stat[aria-pressed=true]{border-color:#195b47;box-shadow:inset 0 0 0 1px #195b47;background:#e4f1eb}
+.controls{padding:1rem;display:grid;grid-template-columns:2fr 1fr;gap:.75rem}
+label{display:block;font-weight:650}input,select{display:block;width:100%;padding:.65rem;margin-top:.25rem;border:1px solid #9cafaa;border-radius:.5rem;font:inherit;background:white;color:inherit}
+button{cursor:pointer}.action{border:1px solid #195b47;background:#195b47;color:white;padding:.65rem .8rem;border-radius:.5rem;font:inherit;font-weight:650}
+.secondary{background:white;color:#195b47}
+:focus-visible{outline:3px solid #0e7ab7;outline-offset:3px}
+.bar{display:flex;gap:.75rem;align-items:center;justify-content:space-between;margin:1rem 0}
+ul{padding:0;list-style:none;display:grid;gap:.55rem}
+li{padding:.85rem 1rem;display:grid;grid-template-columns:minmax(0,1fr) 12rem 11rem;gap:.8rem;align-items:center}
+.name{display:block;overflow-wrap:anywhere}small{font-size:.875rem;color:#48615a}
+.tenure{display:block;margin-top:.2rem;font-size:clamp(1.45rem,4.2vw,2rem);font-weight:800;line-height:1.2;color:#153e31;overflow-wrap:anywhere}
+.ticket{display:inline-block;border-radius:.45rem;padding:.3rem .55rem;font-weight:750}
+.verde{background:#ddf4e4;color:#135030}.amarillo{background:#fff0b8;color:#654b00}.rojo{background:#f9dfe0;color:#822c35}
+#notice{color:#8a3319;font-weight:650}#feedback{min-height:1.5em;margin:.4rem 0}
+@media(max-width:680px){main{padding:1.25rem .8rem}li{grid-template-columns:1fr 1fr}li>div:first-child{grid-column:1/-1}li button{justify-self:end}.controls{grid-template-columns:1fr}.stat{padding:.55rem}.bar{flex-wrap:wrap}}
+</style>
+<main>
+<header><p>Posada 2026</p><h1>Registro de entrada</h1></header>
+<div class="stats" aria-label="Filtrar por asistencia">
+<button class="stat" data-status="todos" aria-pressed="true"><strong id="total"></strong>En lista</button>
+<button class="stat" data-status="presentes" aria-pressed="false"><strong id="presentes"></strong>Ya llegaron</button>
+<button class="stat" data-status="pendientes" aria-pressed="false"><strong id="pendientes"></strong>Faltan</button>
+</div>
+<div class="controls">
+<label>Buscar empleado<input id="search" type="search" placeholder="Nombre, sucursal o papel" autocomplete="off"></label>
+<label>Grupo<select id="group"><option value="">Todos los grupos</option><option>Verde</option><option>Amarillo</option><option>Rojo</option></select></label>
+</div>
+<p><label>Cargar lista de empleados<input id="roster" type="file" accept=".json,application/json"></label></p><p id="notice" hidden></p>
+<div class="bar"><span id="result" aria-live="polite"></span><button id="export" class="action secondary">Descargar asistencia</button></div>
+<div id="feedback" role="status"></div>
+<ul id="list"></ul>
+</main>
+<script>
+let people = [];
+const rosterKey = 'posada-2026-lista-v1';
+const storageKey = 'posada-2026-asistencia-v1';
+const byId = id => document.getElementById(id);
+const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim();
+const ticket = person => person.group + ' ' + String(person.number).padStart(2,'0');
+const key = person => person.group + '-' + person.number;
+const order = new Intl.Collator('es', {sensitivity:'base'});
+function setRoster(records) {
+  const limits = new Map([['Rojo',12],['Amarillo',51],['Verde',124]]);
+  if (!Array.isArray(records) || records.length !== 187 ||
+      !records.every(p => p && Number.isInteger(p.number) && p.number > 0 &&
+        p.number <= limits.get(p.group) &&
+        ['name','branch','tenure'].every(field => typeof p[field] === 'string' && p[field].trim())) ||
+      new Set(records.map(key)).size !== 187) {
+    throw new Error('Lista inválida');
+  }
+  people = records.map(({number,name,branch,tenure,group}) => ({number,name,branch,tenure,group}));
+  people.sort((a,b) => order.compare(a.name,b.name));
+  for (const person of people) {
+    person.search = normalize([person.name,person.branch,person.group,person.number,ticket(person)].join(' '));
+  }
+}
+let status = 'todos';
+let arrivals = {};
+function storageNotice() {
+  byId('notice').hidden = false;
+  byId('notice').textContent = 'El navegador no guardó el registro. Descarga la asistencia antes de cerrar esta página.';
+}
+try {
+  const roster = localStorage.getItem(rosterKey);
+  if (roster) setRoster(JSON.parse(roster));
+  const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+  arrivals = Object.fromEntries(people.filter(person => typeof saved?.[key(person)] === 'string').map(person => [key(person),saved[key(person)]]));
+  if (people.length) localStorage.setItem(storageKey,JSON.stringify(arrivals));
+} catch {
+  storageNotice();
+}
+function element(tag, text, className) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  if (className) item.className = className;
+  return item;
+}
+function render() {
+  const present = Object.keys(arrivals).length;
+  byId('export').disabled = people.length === 0;
+  byId('total').textContent = people.length;
+  byId('presentes').textContent = present;
+  byId('pendientes').textContent = people.length - present;
+  const words = normalize(byId('search').value).split(/\s+/).filter(Boolean);
+  const group = byId('group').value;
+  const visible = people.filter(person => {
+    const arrived = Boolean(arrivals[key(person)]);
+    return (!group || person.group === group) &&
+      (status === 'todos' || (status === 'presentes' ? arrived : !arrived)) &&
+      words.every(word => person.search.includes(word));
+  });
+  byId('result').textContent = visible.length ? visible.length + (visible.length === 1 ? ' empleado' : ' empleados') : people.length ? 'Sin coincidencias' : 'Carga la lista privada para comenzar';
+  const rows = document.createDocumentFragment();
+  for (const person of visible) {
+    const arrived = Boolean(arrivals[key(person)]);
+    const row = document.createElement('li');
+    const identity = document.createElement('div');
+    identity.append(element('strong',person.name,'name'), element('small',person.branch), element('span',person.tenure,'tenure'));
+    const paper = document.createElement('div');
+    paper.append(element('span',ticket(person),'ticket ' + person.group.toLowerCase()));
+    const button = element('button',arrived ? 'Deshacer llegada' : 'Marcar llegada','action' + (arrived ? ' secondary' : ''));
+    button.type = 'button';
+    button.setAttribute('aria-label',button.textContent + ': ' + person.name);
+    button.addEventListener('click',() => {
+      if (arrived) delete arrivals[key(person)];
+      else arrivals[key(person)] = new Date().toISOString();
+      try { localStorage.setItem(storageKey,JSON.stringify(arrivals)); }
+      catch { storageNotice(); }
+      render();
+      byId('feedback').textContent = arrived ? person.name + ' vuelve a pendientes.' : person.name + ' · Entrega el papel ' + ticket(person) + '.';
+      byId('search').focus();
+      byId('search').select();
+    });
+    row.append(identity,paper,button);
+    rows.append(row);
+  }
+  byId('list').replaceChildren(rows);
+}
+for (const button of document.querySelectorAll('[data-status]')) {
+  button.addEventListener('click', () => {
+    status = button.dataset.status;
+    for (const filter of document.querySelectorAll('[data-status]')) {
+      filter.setAttribute('aria-pressed',String(filter === button));
+    }
+    byId('feedback').textContent = '';
+    render();
+  });
+}
+byId('roster').addEventListener('change',async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    setRoster(JSON.parse(await file.text()));
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      arrivals = Object.fromEntries(people.filter(person => typeof saved?.[key(person)] === 'string').map(person => [key(person),saved[key(person)]]));
+      localStorage.setItem(rosterKey,JSON.stringify(people));
+      byId('notice').hidden = true;
+    } catch {
+      storageNotice();
+    }
+    render();
+    byId('feedback').textContent = 'Lista cargada.';
+    byId('search').focus();
+  } catch {
+    byId('feedback').textContent = 'Selecciona el archivo Lista privada Posada 2026.json.';
+  }
+  event.target.value = '';
+});
+byId('search').addEventListener('input', () => {byId('feedback').textContent = '';render();});
+byId('group').addEventListener('change',render);
+byId('export').addEventListener('click',() => {
+  const rows = [['Nombre','Sucursal','Antigüedad','Papel','Asistencia','Hora de llegada']];
+  for (const person of people) {
+    const time = arrivals[key(person)];
+    rows.push([person.name,person.branch,person.tenure,ticket(person),time ? 'Llegó' : 'Pendiente',time ? new Date(time).toLocaleString('es-MX') : '']);
+  }
+  const csv = rows.map(row => row.map(value => '"' + value.replaceAll('"','""') + '"').join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Asistencia Posada 2026.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+});
+render();
+</script>
+</html>
